@@ -851,6 +851,76 @@ end
 -- ---------- Attaching to the talent window ----------
 local hooked, ticker = false, nil
 local hitAreas = {}
+
+-- ---------- First-time bubble pointing at the spec icons ----------
+local bubble
+local ShowBubble, HideBubble
+local function GlowSpecs(on)
+  for _, h in ipairs(hitAreas) do
+    if h.glow then
+      h.glow:SetShown(on)
+      if on then h.glowAnim:Play() else h.glowAnim:Stop() end
+    end
+  end
+end
+HideBubble = function()
+  if bubble then bubble:Hide() end
+  GlowSpecs(false)
+  if TalentScoutDB then TalentScoutDB.bubblePending = false end
+end
+ShowBubble = function()
+  local tf = TalentsFrame()
+  if not (tf and tf:IsVisible() and hitAreas[1]) then return end
+  local layer = tf.ButtonsParent or tf
+  if not bubble then
+    bubble = CreateFrame("Frame", "TalentScoutBubble", layer, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    bubble:SetFrameStrata("DIALOG")
+    bubble:SetToplevel(true)
+    bubble:SetFrameLevel(50)
+    bubble:SetWidth(380)
+    if bubble.SetBackdrop then
+      bubble:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+      bubble:SetBackdropColor(0.05, 0.07, 0.12, 0.97)
+      bubble:SetBackdropBorderColor(1, 0.82, 0)
+    end
+    -- arrow: a gold diamond with a dark one inside, poking out of the top edge
+    bubble.arrow = bubble:CreateTexture(nil, "BACKGROUND", nil, -8)
+    bubble.arrow:SetColorTexture(1, 0.82, 0, 1); bubble.arrow:SetSize(20, 20)
+    bubble.arrow:SetRotation(math.rad(45))
+    bubble.arrowIn = bubble:CreateTexture(nil, "BACKGROUND", nil, 0)
+    bubble.arrowIn:SetColorTexture(0.05, 0.07, 0.12, 1); bubble.arrowIn:SetSize(15, 15)
+    bubble.arrowIn:SetRotation(math.rad(45))
+    bubble.title = bubble:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    bubble.title:SetPoint("TOPLEFT", 12, -10); bubble.title:SetText("|cff66ccffTalent Scout|r")
+    bubble.text = bubble:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    bubble.text:SetPoint("TOPLEFT", 12, -28); bubble.text:SetWidth(356)
+    bubble.text:SetJustifyH("LEFT"); bubble.text:SetSpacing(2)
+    bubble.ok = CreateFrame("Button", nil, bubble, "UIPanelButtonTemplate")
+    bubble.ok:SetSize(80, 22); bubble.ok:SetPoint("BOTTOMRIGHT", -10, 10); bubble.ok:SetText("Got it")
+    bubble.ok:SetScript("OnClick", HideBubble)
+  end
+  local b = TalentScoutDB.welcomeChoice and Builds()[TalentScoutDB.welcomeChoice]
+  local target = (b and MainTab(b, cache.byName)) or 2
+  local lines = {}
+  if b then
+    lines[#lines + 1] = ("Your |cffffd100%s|r plan is now shown in green. The glowing talent is your next point."):format((b.name:gsub(" %(.-%)$", "")))
+  else
+    lines[#lines + 1] = "Your first talent point! Pick a plan for leveling:"
+  end
+  lines[#lines + 1] = "|cffffd100Left-click|r a spec icon to preview its preset."
+  lines[#lines + 1] = "|cffffd100Right-click|r to choose Damage, Tank or Healer."
+  lines[#lines + 1] = "|cff9d9d9dPreview only. You still spend the points yourself.|r"
+  bubble.text:SetText(table.concat(lines, "\n"))
+  bubble:SetHeight(bubble.text:GetStringHeight() + 70)
+  local hit = hitAreas[target] or hitAreas[2]
+  bubble:ClearAllPoints()
+  bubble:SetPoint("TOPLEFT", hit, "BOTTOMLEFT", -30, -16)
+  bubble.arrow:ClearAllPoints(); bubble.arrow:SetPoint("CENTER", bubble, "TOPLEFT", 55, 0)
+  bubble.arrowIn:ClearAllPoints(); bubble.arrowIn:SetPoint("CENTER", bubble, "TOPLEFT", 55, -2)
+  bubble:Show()
+  GlowSpecs(true)
+end
 local function HookTalentUI()
   if hooked then return end
   local tf, root = TalentsFrame()
@@ -865,6 +935,12 @@ local function HookTalentUI()
     hit.debugTex = hit:CreateTexture(nil, "OVERLAY")
     hit.debugTex:SetAllPoints(); hit.debugTex:SetColorTexture(1, 0, 0, 0.35); hit.debugTex:Hide()
     hitAreas[#hitAreas + 1] = hit
+    hit.glow = hit:CreateTexture(nil, "OVERLAY")
+    hit.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border"); hit.glow:SetBlendMode("ADD")
+    hit.glow:SetVertexColor(1, 0.82, 0); hit.glow:SetSize(96, 96)
+    hit.glow:SetPoint("CENTER", hit, "LEFT", 24, 0); hit.glow:Hide()
+    hit.glowAnim = hit.glow:CreateAnimationGroup(); hit.glowAnim:SetLooping("BOUNCE")
+    local ga = hit.glowAnim:CreateAnimation("Alpha"); ga:SetFromAlpha(1); ga:SetToAlpha(0.3); ga:SetDuration(0.6)
     hit:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
     hit:GetHighlightTexture():SetAlpha(0.25)
     local lbl = layer:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -879,6 +955,7 @@ local function HookTalentUI()
     place(); tf:HookScript("OnSizeChanged", place)
     hit:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     hit:SetScript("OnClick", function(self, button)
+      if bubble and bubble:IsShown() then HideBubble() end
       if button == "RightButton" then ShowMenu(self, p) return end
       if menu then menu:Hide() end
       ReadTalents()
@@ -940,6 +1017,7 @@ local function HookTalentUI()
   end
   local function onShow()
     ReadTalents(); UpdatePreview(); CheckOffPlan(true)
+    if TalentScoutDB and TalentScoutDB.bubblePending then C_Timer.After(0.3, ShowBubble) end
     if ticker then ticker:Cancel() end
     ticker = C_Timer.NewTicker(0.5, function()
       if not tf:IsVisible() then ticker:Cancel(); ticker = nil; if rec then StopRecording() end; return end
@@ -1132,6 +1210,125 @@ local function OpenTalents()
 end
 
 -- ---------- Slash ----------
+
+-- ---------- Welcome card at level 10 (once per character) ----------
+local welcome
+local function SpecShort(b) return (b.name:gsub(" %(.-%)$", "")) end
+local function ShowWelcome()
+  ReadTalents()
+  local list = {}
+  for i, b in ipairs(Builds()) do
+    if not b.custom then list[#list + 1] = { idx = i, b = b, tree = MainTab(b, cache.byName) or 9 } end
+  end
+  table.sort(list, function(a, c) if a.tree ~= c.tree then return a.tree < c.tree end return a.idx < c.idx end)
+  if #list == 0 then return end
+  if not welcome then
+    welcome = CreateFrame("Frame", "TalentScoutWelcome", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    welcome:SetFrameStrata("DIALOG"); welcome:SetPoint("CENTER", 0, 80)
+    welcome:EnableMouse(true); welcome:SetMovable(true); welcome:RegisterForDrag("LeftButton")
+    welcome:SetScript("OnDragStart", welcome.StartMoving); welcome:SetScript("OnDragStop", welcome.StopMovingOrSizing)
+    if welcome.SetBackdrop then
+      welcome:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border", tile = true, tileSize = 32, edgeSize = 32,
+        insets = { left = 11, right = 12, top = 12, bottom = 11 } })
+    end
+    tinsert(UISpecialFrames, "TalentScoutWelcome")
+    welcome.badge = welcome:CreateTexture(nil, "ARTWORK")
+    welcome.badge:SetTexture("Interface\\Common\\GoldRing"); welcome.badge:SetSize(64, 64); welcome.badge:SetPoint("TOP", 0, -18)
+    welcome.lvl = welcome:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+    welcome.lvl:SetPoint("CENTER", welcome.badge, "CENTER", 0, 0); welcome.lvl:SetText("10")
+    welcome.title = welcome:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    welcome.title:SetPoint("TOP", welcome.badge, "BOTTOM", 0, -4); welcome.title:SetText("Talents unlocked!")
+    welcome.sub = welcome:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    welcome.sub:SetPoint("TOP", welcome.title, "BOTTOM", 0, -4)
+    welcome.sub:SetText("You get your first talent point now, and one more every level.")
+    welcome.body = welcome:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    welcome.body:SetPoint("TOP", welcome.sub, "BOTTOM", 0, -12); welcome.body:SetWidth(380)
+    welcome.body:SetText("|cff66ccffTalent Scout|r can show you a leveling plan from community guides. How do you want to play?")
+    welcome.note = welcome:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    welcome.note:SetText("You can change this any time. Nothing is spent for you.")
+    welcome.later = CreateFrame("Button", nil, welcome, "UIPanelButtonTemplate")
+    welcome.later:SetSize(110, 24); welcome.later:SetText("Maybe later")
+    welcome.go = CreateFrame("Button", nil, welcome, "UIPanelButtonTemplate")
+    welcome.go:SetSize(170, 24); welcome.go:SetText("Show me my talents")
+    welcome.roles = {}
+    welcome.later:SetScript("OnClick", function()
+      TalentScoutDB.welcomeChoice = nil; TalentScoutDB.bubblePending = true
+      welcome:Hide()
+      Print("Open your talents (N) any time to pick a leveling plan.")
+    end)
+    welcome.go:SetScript("OnClick", function()
+      local i = welcome.selected
+      local b = i and Builds()[i]
+      if b then
+        TalentScoutDB.build = i; TalentScoutDB.preview = true; TalentScoutDB.welcomeChoice = i
+        local t = MainTab(b, cache.byName)
+        if t then TalentScoutDB.treePick = TalentScoutDB.treePick or {}; TalentScoutDB.treePick[t] = i end
+      end
+      TalentScoutDB.bubblePending = true
+      welcome:Hide()
+      OpenTalents()
+      C_Timer.After(0.6, function() HookTalentUI(); ReadTalents(); UpdatePreview(); ShowBubble() end)
+    end)
+  end
+  -- one button per preset (3 for most classes, 4 for Druid)
+  for _, r in ipairs(welcome.roles) do r:Hide() end
+  local w, gap = 96, 10
+  local total = #list * w + (#list - 1) * gap
+  welcome:SetWidth(math.max(430, total + 40))
+  local function select(i)
+    welcome.selected = i
+    for _, r in ipairs(welcome.roles) do
+      if r:IsShown() then r.sel:SetShown(r.idx == i) end
+    end
+  end
+  local firstDps
+  for k, it in ipairs(list) do
+    local r = welcome.roles[k]
+    if not r then
+      r = CreateFrame("Button", nil, welcome, BackdropTemplateMixin and "BackdropTemplate" or nil)
+      r:SetSize(w, 74)
+      if r.SetBackdrop then
+        r:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+          edgeSize = 12, insets = { left = 2, right = 2, top = 2, bottom = 2 } })
+        r:SetBackdropColor(0.11, 0.09, 0.06, 0.95); r:SetBackdropBorderColor(0.45, 0.37, 0.2)
+      end
+      r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(26, 26); r.icon:SetPoint("TOP", 0, -8)
+      r.role = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.role:SetPoint("TOP", r.icon, "BOTTOM", 0, -3)
+      r.spec = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); r.spec:SetPoint("TOP", r.role, "BOTTOM", 0, -1)
+      r.spec:SetWidth(w - 6)
+      r.sel = r:CreateTexture(nil, "OVERLAY"); r.sel:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+      r.sel:SetBlendMode("ADD"); r.sel:SetPoint("TOPLEFT", 2, -2); r.sel:SetPoint("BOTTOMRIGHT", -2, 2)
+      r:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+      welcome.roles[k] = r
+    end
+    local role = it.b.role or "dps"
+    r.idx = it.idx
+    r.icon:SetTexture(ROLE_ICON[role])
+    r.role:SetText(ROLE_LABEL[role])
+    r.spec:SetText(SpecShort(it.b))
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", welcome, "TOP", -total / 2 + (k - 1) * (w + gap), -150)
+    r:SetScript("OnClick", function() select(it.idx) end)
+    r:Show()
+    if not firstDps and role == "dps" then firstDps = it.idx end
+  end
+  welcome.note:ClearAllPoints(); welcome.note:SetPoint("TOP", welcome, "TOP", 0, -232)
+  welcome.later:ClearAllPoints(); welcome.later:SetPoint("BOTTOMRIGHT", welcome, "BOTTOM", -6, 18)
+  welcome.go:ClearAllPoints(); welcome.go:SetPoint("BOTTOMLEFT", welcome, "BOTTOM", 6, 18)
+  welcome:SetHeight(290)
+  select(firstDps or list[1].idx)
+  welcome:Show()
+end
+
+local welcomeWaiting = false
+local freshInstall = false
+local function TryWelcome()
+  if InCombatLockdown() then welcomeWaiting = true; return end
+  welcomeWaiting = false
+  ShowWelcome()
+end
+
 SLASH_TALENTSCOUT1 = "/tscout"
 SLASH_TALENTSCOUT2 = "/tsc"
 SlashCmdList.TALENTSCOUT = function(msg)
@@ -1146,6 +1343,11 @@ SlashCmdList.TALENTSCOUT = function(msg)
     TalentScoutDB.showHit = not TalentScoutDB.showHit
     for _, h in ipairs(hitAreas) do h.debugTex:SetShown(TalentScoutDB.showHit) end
     Print("Click areas " .. (TalentScoutDB.showHit and "shown in red" or "hidden") .. " (" .. #hitAreas .. " found)")
+  elseif cmd == "welcome" then
+    TryWelcome()
+  elseif cmd == "bubble" then
+    TalentScoutDB.bubblePending = true; OpenTalents()
+    C_Timer.After(0.6, function() HookTalentUI(); ShowBubble() end)
   elseif cmd == "summary" then
     ReadTalents()
     local b = CurrentBuild()
@@ -1194,19 +1396,28 @@ end
 f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("PLAYER_LEVEL_UP")
+f:RegisterEvent("PLAYER_REGEN_ENABLED")
 for _, e in ipairs({ "TRAIT_CONFIG_UPDATED", "TRAIT_NODE_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_TREE_CHANGED" }) do
   pcall(f.RegisterEvent, f, e)
 end
 f:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" then
     if arg1 == "TalentScout" then
+      freshInstall = (TalentScoutDB == nil)
       TalentScoutDB = TalentScoutDB or {}
+      -- characters that used Talent Scout before the welcome card existed don't get it
+      if not freshInstall and TalentScoutDB.welcomed == nil then TalentScoutDB.welcomed = true end
       if TalentScoutDB.build == nil then TalentScoutDB.build = 1 end
       if TalentScoutDB.preview == nil then TalentScoutDB.preview = true end
     elseif not hooked and type(arg1) == "string" and (arg1:find("Talent") or arg1:find("PlayerSpells")) then
       C_Timer.After(0, HookTalentUI)
     end
   elseif event == "PLAYER_LOGIN" then
+    -- just installed on a character that is already level 10+: welcome them right away
+    if freshInstall and not TalentScoutDB.welcomed and (UnitLevel("player") or 0) >= 10 then
+      TalentScoutDB.welcomed = true
+      C_Timer.After(4, TryWelcome)
+    end
     local tries = 0
     C_Timer.NewTicker(2, function(t)
       tries = tries + 1
@@ -1217,7 +1428,14 @@ f:SetScript("OnEvent", function(_, event, arg1)
     HookTalentUI()
     C_Timer.After(5, function() if not TalentScoutDB.noRemind then Remind() end end)
   elseif event == "PLAYER_LEVEL_UP" then
-    C_Timer.After(1, function() if not TalentScoutDB.noRemind then Remind() end end)
+    if arg1 == 10 and not TalentScoutDB.welcomed then
+      TalentScoutDB.welcomed = true
+      C_Timer.After(1.5, TryWelcome)
+    else
+      C_Timer.After(1, function() if not TalentScoutDB.noRemind then Remind() end end)
+    end
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    if welcomeWaiting then C_Timer.After(1, TryWelcome) end
   else
     C_Timer.After(0.2, function() ReadTalents(); UpdatePreview(); CheckOffPlan() end)
   end
